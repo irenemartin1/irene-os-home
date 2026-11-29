@@ -11,6 +11,8 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.MenstruationFlowRecord
+import androidx.health.connect.client.records.MenstruationPeriodRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
@@ -35,7 +37,8 @@ import kotlin.reflect.KClass
 
 /**
  * Reads the last 7 days from Health Connect (steps, sleep, weight, resting heart rate,
- * blood pressure, water, body fat) and sends one summary per day to Irene OS.
+ * blood pressure, water, body fat) and sends one summary per day to Irene OS, plus your period days
+ * from the last ~13 months so Irene OS cycle sync knows where you are.
  * Read-only: nothing is ever written back to Health Connect.
  */
 object HealthSync {
@@ -49,6 +52,7 @@ object HealthSync {
     private val TYPES: List<KClass<out Record>> = listOf(
         StepsRecord::class, SleepSessionRecord::class, WeightRecord::class, RestingHeartRateRecord::class,
         BloodPressureRecord::class, HydrationRecord::class, BodyFatRecord::class,
+        MenstruationPeriodRecord::class, MenstruationFlowRecord::class,
     )
     val PERMISSIONS: Set<String> = TYPES.map { HealthPermission.getReadPermission(it) }.toSet()
 
@@ -148,11 +152,25 @@ object HealthSync {
         if (can(BodyFatRecord::class)) read(client, BodyFatRecord::class, instantRange).sortedBy { it.time }
             .forEach { f -> day(f.time)?.put("body_fat", Math.round(f.percentage.value * 10) / 10.0) }
 
+        // cycle sync: every period day in the last ~13 months (period ranges + logged flow)
+        val periodDays = sortedSetOf<String>()
+        val yearRange = TimeRangeFilter.between(today.minusDays(400).atStartOfDay(zone).toInstant(), end.atZone(zone).toInstant())
+        if (can(MenstruationPeriodRecord::class)) read(client, MenstruationPeriodRecord::class, yearRange).forEach { p ->
+            var d = p.startTime.atZone(zone).toLocalDate(); val last = p.endTime.atZone(zone).toLocalDate()
+            var n = 0
+            while (!d.isAfter(last) && n < 15) { periodDays.add(d.toString()); d = d.plusDays(1); n++ }
+        }
+        if (can(MenstruationFlowRecord::class)) read(client, MenstruationFlowRecord::class, yearRange).forEach { f ->
+            periodDays.add(f.time.atZone(zone).toLocalDate().toString())
+        }
+
         val withData = days.values.filter { it.length() > 1 }
-        if (withData.isEmpty()) return 0 to "no health data in the last 7 days yet"
+        if (withData.isEmpty() && periodDays.isEmpty()) return 0 to "no health data in the last 7 days yet"
         val body = JSONObject().put("source", "health-connect").put("days", JSONArray(withData))
+        if (periodDays.isNotEmpty()) body.put("period_days", JSONArray(periodDays.toList()))
         val res = post(key, body.toString())
-        return withData.size to "synced ${withData.size} day${if (withData.size == 1) "" else "s"} ♡ ($res)"
+        val cyc = if (periodDays.isNotEmpty()) " + cycle" else ""
+        return withData.size to "synced ${withData.size} day${if (withData.size == 1) "" else "s"}$cyc ♡ ($res)"
     }
 
     private suspend fun <T : Record> read(client: HealthConnectClient, type: KClass<T>, range: TimeRangeFilter): List<T> =
