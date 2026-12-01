@@ -52,6 +52,20 @@
             </intent-filter>
         </activity>
 
+        <!-- One-tap health sync from Irene OS: ireneos://health?key=… -->
+        <activity
+            android:name=".HealthLinkActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ireneos" android:host="health" />
+            </intent-filter>
+        </activity>
+
         <!-- Health Connect privacy screen (Android 13 + 14) -->
         <activity
             android:name=".HealthPrivacyActivity"
